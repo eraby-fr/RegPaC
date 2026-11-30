@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Thermometer, Flame, Settings, RefreshCw, AlertCircle, Zap, Plus, Minus } from 'lucide-react'
+import { Thermometer, Flame, Settings, RefreshCw, AlertCircle, Plus, Minus } from 'lucide-react'
+import TempoStrip from './components/TempoStrip'
+import HistoryCard from './components/HistoryCard'
 
 function App() {
   const [temperatures, setTemperatures] = useState([])
@@ -135,54 +137,6 @@ function App() {
     return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
   }
 
-  const getTempoStyles = (price) => {
-    switch (price) {
-      case 'LOW':
-        return {
-          bg: 'bg-gradient-to-br from-blue-400 to-blue-600',
-          text: 'text-white',
-          label: 'Bleu - Tarif bas'
-        }
-      case 'NORMAL':
-        return {
-          bg: 'bg-gradient-to-br from-gray-300 to-gray-400',
-          text: 'text-gray-800',
-          label: 'Blanc - Tarif normal'
-        }
-      case 'HIGH':
-        return {
-          bg: 'bg-gradient-to-br from-red-500 to-red-700',
-          text: 'text-white',
-          label: 'Rouge - Tarif élevé'
-        }
-      default: // UNKNOWN
-        return {
-          bg: 'bg-gradient-to-br from-orange-400 to-orange-600',
-          text: 'text-white',
-          label: 'Inconnu'
-        }
-    }
-  }
-
-  // An UNKNOWN colour used to be indistinguishable from an outage. The backend
-  // now says why, so show it.
-  const getTempoStatusLabel = (status) => {
-    switch (status) {
-      case 'OK':
-        return null
-      case 'NOT_PUBLISHED':
-        return 'Couleur pas encore publiée par EDF'
-      case 'FETCH_ERROR':
-        return 'API Tempo injoignable'
-      case 'STALE':
-        return 'Donnée périmée, rafraîchissement en échec'
-      case 'NEVER_FETCHED':
-        return 'Jamais récupérée depuis le démarrage'
-      default:
-        return null
-    }
-  }
-
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -253,7 +207,7 @@ function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 bg-white rounded-2xl shadow-xl p-6">
+          <div className="lg:col-span-2 bg-white rounded-2xl shadow-xl p-[18px] md:p-6">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold text-gray-800">Température Moyenne</h2>
               <button
@@ -272,21 +226,19 @@ function App() {
                 Moyenne de {temperatures.length} capteur{temperatures.length > 1 ? 's' : ''}
               </div>
               
-              <div className="flex flex-wrap justify-center gap-3 mt-6 pt-4 border-t border-gray-200">
+              <div className="grid grid-cols-2 gap-2 md:gap-2.5 mt-6 pt-4 border-t border-gray-200 text-left">
                 {temperatures.map((sensor, index) => (
                   <div
                     key={index}
-                    className="flex items-center gap-2 bg-gray-50 rounded-lg px-3 py-2 hover:bg-gray-100 transition-colors"
+                    className="flex items-center gap-2.5 bg-gray-50 rounded-lg px-3 py-2 min-w-0 hover:bg-gray-100 transition-colors"
                   >
-                    <Thermometer className="w-4 h-4 text-primary-400" />
-                    <div className="flex flex-col">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-gray-700">{sensor.name}</span>
-                        <span className="text-lg font-bold text-primary-600">{sensor.temperature.toFixed(1)}°C</span>
-                      </div>
+                    <Thermometer className="w-4 h-4 text-primary-400 shrink-0" aria-hidden="true" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[13px] font-medium text-gray-700 truncate">{sensor.name}</span>
+                      <span className="text-lg font-bold text-primary-600 leading-tight">{sensor.temperature.toFixed(1)}°C</span>
                       {sensor.timestamp && (
-                        <span className={`text-xs ${isTimestampOld(sensor.timestamp) ? 'text-orange-500 font-semibold' : 'text-gray-400'}`}>
-                          {formatTimestamp(sensor.timestamp)}
+                        <span className={`text-xs ${isTimestampOld(sensor.timestamp) ? 'text-orange-600 font-semibold' : 'text-gray-500'}`}>
+                          mesuré à {formatTimestamp(sensor.timestamp)}
                         </span>
                       )}
                     </div>
@@ -296,6 +248,10 @@ function App() {
             </div>
           </div>
         </div>
+
+        <TempoStrip tempo={tempo} tempoError={tempoError} formatTimestamp={formatTimestamp} />
+
+        <HistoryCard apiBase={API_BASE} />
 
         <div className="mt-6 bg-white rounded-2xl shadow-xl p-6">
           <div className="mb-6">
@@ -376,65 +332,6 @@ function App() {
               </div>
             </div>
           </div>
-        </div>
-
-        <div className="mt-6">
-          <h2 className="text-2xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <Zap className="w-6 h-6 text-yellow-500" />
-            Tarification Tempo
-          </h2>
-          {tempoError && (
-            <div className="mb-4 rounded-xl bg-red-50 border border-red-200 p-4 flex items-start gap-2">
-              <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-700">{tempoError}</p>
-            </div>
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className={`rounded-2xl shadow-xl p-6 ${getTempoStyles(tempo.today).bg} ${getTempoStyles(tempo.today).text}`}>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold">Aujourd'hui</h3>
-                <Zap className="w-6 h-6" />
-              </div>
-              <div className="text-center py-4">
-                <div className="text-4xl font-bold mb-2">
-                  {tempo.today}
-                </div>
-                <div className="text-sm opacity-90">
-                  {getTempoStyles(tempo.today).label}
-                </div>
-                {getTempoStatusLabel(tempo.today_status) && (
-                  <div className="text-xs opacity-90 mt-2">
-                    {getTempoStatusLabel(tempo.today_status)}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className={`rounded-2xl shadow-xl p-6 ${getTempoStyles(tempo.tomorrow).bg} ${getTempoStyles(tempo.tomorrow).text}`}>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold">Demain</h3>
-                <Zap className="w-6 h-6" />
-              </div>
-              <div className="text-center py-4">
-                <div className="text-4xl font-bold mb-2">
-                  {tempo.tomorrow}
-                </div>
-                <div className="text-sm opacity-90">
-                  {getTempoStyles(tempo.tomorrow).label}
-                </div>
-                {getTempoStatusLabel(tempo.tomorrow_status) && (
-                  <div className="text-xs opacity-90 mt-2">
-                    {getTempoStatusLabel(tempo.tomorrow_status)}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-          <p className="mt-3 text-xs text-gray-500 text-center">
-            {tempo.last_update
-              ? `API Tempo interrogée à ${formatTimestamp(tempo.last_update.replace(' ', 'T'))}${tempo.stale ? ' — donnée périmée' : ''}`
-              : 'API Tempo jamais interrogée avec succès'}
-          </p>
         </div>
 
         <div className="mt-8 text-center text-gray-400 text-sm">

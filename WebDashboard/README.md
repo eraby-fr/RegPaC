@@ -7,6 +7,8 @@ Tableau de bord moderne et responsive pour le système de contrôle de chauffage
 - 📊 **Visualisation en temps réel** des températures de tous les capteurs
 - 🔥 **Statut du chauffage** avec indicateur visuel
 - ⚙️ **Configuration des consignes** pour les heures creuses et pleines
+- ⚡ **Tarification Tempo** du jour et du lendemain
+- 📈 **Historique** sur 6 h, 24 h, 7 j ou 30 j : température moyenne, consigne appliquée, périodes de chauffe, couleur Tempo, courbe de chaque pièce en superposition
 - 📱 **Design responsive** compatible mobile, tablette et desktop
 - 🔄 **Actualisation automatique** toutes les 10 secondes
 
@@ -65,6 +67,10 @@ Modifiez l'URL cible si votre backend Flask est sur un autre hôte ou port.
 WebDashboard/
 ├── src/
 │   ├── App.jsx          # Composant principal
+│   ├── components/
+│   │   ├── HistoryCard.jsx  # Carte Historique (graphique SVG)
+│   │   ├── TempoStrip.jsx   # Bandeau Tarification Tempo
+│   │   └── tempo.js         # Couleurs et libellés Tempo partagés
 │   ├── main.jsx         # Point d'entrée React
 │   └── index.css        # Styles globaux avec TailwindCSS
 ├── index.html           # Template HTML
@@ -80,6 +86,8 @@ WebDashboard/
 - `GET /heater/status` - Récupère le statut du chauffage (ON/OFF)
 - `GET /setpoint` - Récupère les consignes de température
 - `POST /setpoint` - Met à jour les consignes de température
+- `GET /tempo` - Couleurs Tempo du jour et du lendemain, avec leur statut
+- `GET /history?range=6h|24h|7d|30d` - Historique lu dans InfluxDB, rafraîchi toutes les 60 s ; répond 502 si InfluxDB est injoignable, 503 si la section `influxdb` manque dans `config.json`
 
 ## Personnalisation
 

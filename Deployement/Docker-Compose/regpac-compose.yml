@@ -6,6 +6,8 @@ services:
       - TZ=Europe/Paris
     volumes:
       - ./config:/container/config/
+      # Shared with Telegraf : without it the regpac_*.log files stay inside the container.
+      - /tmp/fhem_logs/:/tmp/fhem_logs/
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     # No "ports" mapping here : network_mode host already publishes 7654 on the

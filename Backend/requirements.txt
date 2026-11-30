@@ -1,2 +1,4 @@
 Flask==3.0.3
 requests
+# zoneinfo needs it : the slim image has no /usr/share/zoneinfo
+tzdata

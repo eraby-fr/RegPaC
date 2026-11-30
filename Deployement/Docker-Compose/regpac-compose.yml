@@ -1,11 +1,13 @@
 services:
   regpac:
-    image: ghcr.io/eraby-fr/regpac:1.0.0
+    image: ghcr.io/eraby-fr/regpac:1.1.0
     container_name: regpac_container
     environment:
       - TZ=Europe/Paris
     volumes:
       - ./config:/container/config/
+      # Shared with Telegraf : without it the regpac_*.log files stay inside the container.
+      - /tmp/fhem_logs/:/tmp/fhem_logs/
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro
     # No "ports" mapping here : network_mode host already publishes 7654 on the
@@ -13,7 +15,7 @@ services:
     restart: unless-stopped
     network_mode: "host"
   regpac-webdashboard:
-    image: ghcr.io/eraby-fr/regpac-webdashboard:1.0.0
+    image: ghcr.io/eraby-fr/regpac-webdashboard:1.1.0
     container_name: regpac_webdashboard_container
     environment:
       - TZ=Europe/Paris

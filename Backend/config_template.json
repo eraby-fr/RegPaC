@@ -39,5 +39,13 @@
     "tempo": {
         "temperature_reduction_high_cost": -2.0,
         "temperature_increase_prior_to_high_cost": 2.0
+    },
+    "influxdb": {
+        "url": "http://myinfluxdb:8086",
+        "database": "telegraph",
+        "rooms": {
+            "Room 1": "Room1Measurement",
+            "Bedroom": "BedroomMeasurement"
+        }
     }
 }

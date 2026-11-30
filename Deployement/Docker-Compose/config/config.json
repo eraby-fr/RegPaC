@@ -4,23 +4,23 @@
         "pooling_provider_frequency": 10800
     },
     "fhem": {
-        "url": "http://127.0.0.1:7088/fhem"
+        "url": "http://127.0.0.1:8083/fhem"
     },
     "sensors": [
         {
-            "name": "Living Room",
+            "name": "Salon",
             "device": "EnO_05297FF4"
         },
         {
-            "name": "BedRoom C",
+            "name": "Chambre Charlie",
             "device": "EnO_01981053"
         },
         {
-            "name": "BedRoom V",
+            "name": "Chambre Victor",
             "device": "EnO_01959B1C"
         },
         {
-            "name": "BedRoom P",
+            "name": "Chambre Parents",
             "device": "EnO_0197F4A6"
         }
     ],
@@ -28,8 +28,8 @@
         "device": "EnO_01A360D2"
     },
     "set_temperature": {
-        "off_peak_cost": 21.0,
-        "full_cost": 20.0
+        "off_peak_cost": 19.5,
+        "full_cost": 18.0
     },
     "off_peak": [
         {
@@ -44,5 +44,15 @@
     "tempo": {
         "temperature_reduction_high_cost": -2.0,
         "temperature_increase_prior_to_high_cost": 2.0
+    },
+    "influxdb": {
+        "url": "http://192.168.0.200:8086",
+        "database": "telegraph",
+        "rooms": {
+            "Salon": "Salon",
+            "Chambre Charlie": "Charlie",
+            "Chambre Victor": "Victor",
+            "Chambre Parents": "Parents"
+        }
     }
 }

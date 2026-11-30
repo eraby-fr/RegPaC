@@ -6,9 +6,10 @@ import time
 from datetime import datetime
 
 from temperature import collect_temperatures
-from localsql import log_heatvalue_if_change, log_setpoint, log_dbg_setpoint
+from localsql import log_heatvalue_if_change, log_setpoint, log_dbg_setpoint, log_tempo_if_change
 from heat import send_heat, get_heat_status
 from tempo_provider import TempoProvider, DayPrice
+from history import HistoryService, HistoryError
 import logging
 import sys
 
@@ -23,6 +24,7 @@ set_full_cost_temp: float = 0.0
 
 temperatures_sources = []
 tempo_provider: TempoProvider = None
+history_service: HistoryService = None
 
 
 def heat(on: bool):
@@ -35,7 +37,19 @@ def periodic_tasks():
     temperatures_sources = collect_temperatures(config)
     setpoint_temperature = weights_the_temp_setting()
     log_dbg_setpoint(setpoint_temperature)
+    log_current_tempo_color()
     regulate_heating(setpoint_temperature, temperatures_sources)
+
+
+def log_current_tempo_color():
+    """Record the colour being billed, for the history chart.
+
+    UNKNOWN is not logged : before 06:00 the provider does not know the
+    current day, and logging it would cut the previous day's segment short.
+    """
+    current = tempo_provider.get_price_for_current_tempo_day(get_now())
+    if current != DayPrice.UNKNOWN:
+        log_tempo_if_change(current.name)
 
 
 def is_in_off_peak(current_time_str: str) -> bool:
@@ -188,6 +202,21 @@ def get_tempo():
     })
 
 
+@app.route('/history', methods=['GET'])
+def get_history():
+    """Average and per-room temperatures, applied setpoint, heating periods and
+    Tempo colours over ?range=6h|24h|7d|30d (24h by default)."""
+    if history_service is None:
+        return jsonify({"error": "History not configured : add an influxdb section to config.json"}), 503
+    try:
+        return jsonify(history_service.get(request.args.get('range', '24h')))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except HistoryError as e:
+        LOGGER.error(f'History unavailable: {e}')
+        return jsonify({"error": str(e)}), 502
+
+
 def load_config() -> dict:
     try:
         with open('/container/config/config.json', 'r') as f:
@@ -198,13 +227,17 @@ def load_config() -> dict:
 
 
 def init_app():
-    global config, set_off_peak_temp, set_full_cost_temp, tempo_provider
+    global config, set_off_peak_temp, set_full_cost_temp, tempo_provider, history_service
     config = load_config()
     set_off_peak_temp = config['set_temperature']['off_peak_cost']
     set_full_cost_temp = config['set_temperature']['full_cost']
     log_setpoint(comfort_temp=set_off_peak_temp, eco_temp=set_full_cost_temp)
     # Trust a Tempo colour for three refresh periods, then report it as stale.
     tempo_provider = TempoProvider(stale_after_s=3 * config['app']['pooling_provider_frequency'])
+    if 'influxdb' in config:
+        history_service = HistoryService(config['influxdb'])
+    else:
+        LOGGER.warning('No influxdb section in config.json : /history is disabled')
 
 
 def run_safely(task, name: str):

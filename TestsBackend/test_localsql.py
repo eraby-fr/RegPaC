@@ -68,3 +68,21 @@ class TestLogHeatValue(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLogTempo(unittest.TestCase):
+    def setUp(self):
+        reset_previous_state()
+
+    @patch("builtins.open", new_callable=mock_open)
+    @patch("os.makedirs")
+    def test_logged_only_on_change(self, mock_makedirs, mock_file):
+        from Backend.localsql import log_tempo_if_change
+        log_tempo_if_change("LOW")
+        log_tempo_if_change("LOW")
+        log_tempo_if_change("HIGH")
+        writes = [c.args[0] for c in mock_file().write.call_args_list]
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[0].endswith(" tempo color: LOW\n"))
+        self.assertTrue(writes[1].endswith(" tempo color: HIGH\n"))
+        self.assertIn("regpac_tempo-", mock_file.call_args_list[0].args[0])

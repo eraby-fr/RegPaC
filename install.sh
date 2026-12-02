@@ -1,6 +1,6 @@
 #!/bin/bash
 
-TAG="1.1.0"
+TAG="1.2.0"
 #### Do not change below...
 URL="https://github.com/eraby-fr/RegPaC/archive/refs/tags/${TAG}.zip"
 TMP_DIR="/tmp"

@@ -8,7 +8,7 @@ from datetime import datetime
 from temperature import collect_temperatures
 from localsql import log_heatvalue_if_change, log_setpoint, log_dbg_setpoint, log_tempo_if_change
 from heat import send_heat, get_heat_status
-from tempo_provider import TempoProvider, DayPrice
+from tempo_provider import TempoProvider, DayPrice, PARIS
 from history import HistoryService, HistoryError
 import logging
 import sys
@@ -44,12 +44,18 @@ def periodic_tasks():
 def log_current_tempo_color():
     """Record the colour being billed, for the history chart.
 
-    UNKNOWN is not logged : before 06:00 the provider does not know the
-    current day, and logging it would cut the previous day's segment short.
+    UNKNOWN is logged as such, even though blue-day rules then apply, so that
+    an outage shows in the logs ; the history chart ignores it.
     """
-    current = tempo_provider.get_price_for_current_tempo_day(get_now())
-    if current != DayPrice.UNKNOWN:
-        log_tempo_if_change(current.name)
+    log_tempo_if_change(tempo_provider.get_price_for_current_tempo_day(get_now()).name)
+
+
+def tempo_rules_price(price: DayPrice) -> DayPrice:
+    """Colour whose rules apply : a Tempo day of unknown colour is heated as a blue one."""
+    if price == DayPrice.UNKNOWN:
+        LOGGER.info('Tempo colour unknown : applying blue-day rules')
+        return DayPrice.LOW
+    return price
 
 
 def is_in_off_peak(current_time_str: str) -> bool:
@@ -67,7 +73,8 @@ def is_in_off_peak(current_time_str: str) -> bool:
 
 
 def get_now() -> datetime:
-    return datetime.now()
+    # Off-peak windows and Tempo days are French local time.
+    return datetime.now(PARIS)
 
 
 def get_current_hour_min() -> str:
@@ -81,10 +88,11 @@ def weights_the_temp_setting() -> float:
     current_time_str: str = get_current_hour_min()
 
     # Rule 1 : comfort or Eco T° due to electricity price + Rule 2 : Take care of Tempo pricing
-    # Both rules reason on Tempo days (06:00 -> 06:00), not on calendar days.
+    # Both rules reason on Tempo days (06:00 -> 06:00), not on calendar days,
+    # and apply blue-day rules to a day whose colour is unknown.
     if is_in_off_peak(current_time_str):
         setpoint_temperature = set_off_peak_temp
-        if tempo_provider.get_price_for_upcoming_tempo_day(now) == DayPrice.HIGH:
+        if tempo_rules_price(tempo_provider.get_price_for_upcoming_tempo_day(now)) == DayPrice.HIGH:
             increase_temp = config['tempo']['temperature_increase_prior_to_high_cost']
             setpoint_temperature += increase_temp
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (off_peak + {increase_temp}° due to upcoming Tempo Red day)')
@@ -92,7 +100,7 @@ def weights_the_temp_setting() -> float:
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (off_peak)')
     else:
         setpoint_temperature = set_full_cost_temp
-        if tempo_provider.get_price_for_current_tempo_day(now) == DayPrice.HIGH:
+        if tempo_rules_price(tempo_provider.get_price_for_current_tempo_day(now)) == DayPrice.HIGH:
             decrease_temp = config['tempo']['temperature_reduction_high_cost']
             setpoint_temperature += decrease_temp
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (full_cost + {decrease_temp}° due to ongoing Tempo Red day)')
@@ -232,7 +240,8 @@ def init_app():
     set_off_peak_temp = config['set_temperature']['off_peak_cost']
     set_full_cost_temp = config['set_temperature']['full_cost']
     log_setpoint(comfort_temp=set_off_peak_temp, eco_temp=set_full_cost_temp)
-    # Trust a Tempo colour for three refresh periods, then report it as stale.
+    # Flag the API as stale after three missed refresh periods (information
+    # only : a fetched colour stays valid until the end of its Tempo day).
     tempo_provider = TempoProvider(stale_after_s=3 * config['app']['pooling_provider_frequency'])
     if 'influxdb' in config:
         history_service = HistoryService(config['influxdb'])
@@ -272,7 +281,7 @@ if __name__ == '__main__':
     run_safely(tempo_provider.update, 'Tempo provider update')
     run_safely(periodic_tasks, 'Periodic task')
     start_periodic_thread(tempo_provider.update,
-                          lambda: config['app']['pooling_provider_frequency'],
+                          lambda: tempo_provider.next_update_delay(config['app']['pooling_provider_frequency']),
                           'tempo-provider')
     start_periodic_thread(periodic_tasks,
                           lambda: config['app']['pooling_frequency'],

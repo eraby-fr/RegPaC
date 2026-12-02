@@ -6,7 +6,9 @@ RegPaC logs :
   - "Heater", field "value" (0 or 100) : the actuator as seen by FHEM, logged
     at each change and about once an hour ;
   - "Regpac_DBG_Setpoint", field "setpoint" : the setpoint applied each cycle ;
-  - "Regpac_Tempo", field "color" : the Tempo colour billed, at each change.
+  - "Regpac_Tempo", field "color" : the Tempo colour billed, at each change ;
+  - "Regpac_Vacation", field "offset" : the vacation offset in force (0 when
+    the mode is off), at each change and at each backend start.
 
 The Tempo colours come first from api-couleur-tempo.fr, which serves any past
 day ; Regpac_Tempo only fills the days the API could not give.
@@ -151,6 +153,27 @@ def heating_intervals(seed: Optional[Point], samples: List[Point], start: int, e
     return [(s, e) for s, e in intervals if e > s]
 
 
+def vacation_periods(seed: Optional[Point], samples: List[Point], start: int, end: int) -> List[Tuple[int, int, float]]:
+    """Turn vacation offset samples (0 when off) into (start, end, offset) periods.
+
+    The mode is only logged at changes, so the offset in force when the window
+    opens comes from seed, the last sample before it. A change of offset while
+    the mode stays on starts a new period.
+    """
+    periods = []
+    since, offset = (start, seed[1]) if seed is not None and seed[1] else (None, 0)
+    for t, value in samples:
+        value = value or 0
+        if value == offset:
+            continue
+        if since is not None and t > since:
+            periods.append((since, t, offset))
+        since, offset = (max(t, start), value) if value else (None, 0)
+    if since is not None and end > since:
+        periods.append((since, end, offset))
+    return periods
+
+
 def tempo_day_of(epoch: int) -> date:
     """The Tempo day an instant belongs to (it started at 06:00 on that date)."""
     local = datetime.fromtimestamp(epoch, PARIS)
@@ -229,6 +252,9 @@ class HistoryService:
             f'SELECT last("value") FROM "Heater" WHERE {before}',
             # From the 06:00 that opened the first Tempo day of the window.
             f'SELECT "color" FROM "Regpac_Tempo" WHERE time >= {tempo_day_bounds(tempo_day_of(start))[0]}s AND time < {end}s',
+            f'SELECT "offset" FROM "Regpac_Vacation" WHERE {window}',
+            # Logged at changes only, and a vacation lasts weeks : no lookback bound.
+            f'SELECT last("offset") FROM "Regpac_Vacation" WHERE time < {start}s',
         ]
         series = self.influx.query(statements)
 
@@ -239,6 +265,7 @@ class HistoryService:
         setpoints = bucketize(_last(series[base + 1]), _points(series[base]), start, end, step)
         heating = heating_intervals(_last(series[base + 3]), _points(series[base + 2]), start, end)
         logged_colors = self._logged_tempo_colors(_points(series[base + 4]))
+        vacation = vacation_periods(_last(series[base + 6]), _points(series[base + 5]), start, end)
 
         points = []
         for i, t in enumerate(range(start, end, step)):
@@ -259,6 +286,7 @@ class HistoryService:
             "rooms": list(self.rooms),
             "points": points,
             "heating": [{"start": iso(s), "end": iso(e)} for s, e in heating],
+            "vacation": [{"start": iso(s), "end": iso(e), "offset": offset} for s, e, offset in vacation],
             "tempo": [{"start": iso(s), "end": iso(e), "color": color}
                       for s, e, color in tempo_segments(start, end, self._tempo_colors_for(start, end, logged_colors))],
         }

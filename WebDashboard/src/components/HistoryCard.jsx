@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Hand, LineChart, RefreshCw } from 'lucide-react'
 import { tempoStyle } from './tempo'
+import { VACATION_COLOR, fmtDegrees } from './vacation'
 
 const RANGES = [
   { key: '6h', label: '6 h' },
@@ -34,6 +35,7 @@ const COLORS = {
   setpoint: '#64748b',
   heatBand: '#fb923c',
   heatBar: '#ea580c',
+  vacation: VACATION_COLOR,
   grid: '#e2e8f0',
   axis: '#64748b',
 }
@@ -137,7 +139,7 @@ const stepPath = (values, x, y, endMs) => {
   return d
 }
 
-function HistoryCard({ apiBase }) {
+function HistoryCard({ apiBase, vacationActive }) {
   const [range, setRange] = useState('24h')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -172,7 +174,8 @@ function HistoryCard({ apiBase }) {
       controller.abort()
       clearInterval(timer)
     }
-  }, [range, load])
+    // Reload when the vacation mode is switched, so its band follows.
+  }, [range, load, vacationActive])
 
   const toggleOverlay = (name) =>
     setOverlays((current) => (current.includes(name) ? current.filter((n) => n !== name) : [...current, name]))
@@ -218,12 +221,17 @@ function HistoryCard({ apiBase }) {
 
     const heating = data.heating.map((h) => [Math.max(Date.parse(h.start), startMs), Math.min(Date.parse(h.end), endMs)])
     const tempo = data.tempo.map((s) => ({ ...s, from: Date.parse(s.start), to: Date.parse(s.end) }))
+    const vacation = (data.vacation || []).map((v) => ({
+      from: Math.max(Date.parse(v.start), startMs),
+      to: Math.min(Date.parse(v.end), endMs),
+      offset: v.offset,
+    })).filter((v) => v.to > v.from)
     const lastAvg = [...points].reverse().find((p) => p.avg != null)
     const hasSetpoint = points.some((p) => p.setpoint != null)
 
     return {
       startMs, endMs, points, rooms, x, y, plotL, plotR, plotT, plotB,
-      yTicks, xTicks, tickMode, heating, tempo, lastAvg, hasSetpoint,
+      yTicks, xTicks, tickMode, heating, tempo, vacation, lastAvg, hasSetpoint,
     }
   }, [data, width, overlays, narrow, H, pad.l, pad.r, pad.t, pad.b])
 
@@ -250,11 +258,13 @@ function HistoryCard({ apiBase }) {
     const p = chart.points[cursor]
     const heatingOn = chart.heating.some(([s, e]) => p.ms >= s && p.ms < e)
     const segment = chart.tempo.find((s) => p.ms >= s.from && p.ms < s.to)
+    const vacation = chart.vacation.find((v) => p.ms >= v.from && p.ms < v.to)
     const date = new Date(p.ms)
     return {
       p,
       heatingOn,
       tempo: segment ? segment.color : 'UNKNOWN',
+      vacationOffset: vacation ? vacation.offset : null,
       when: `${dayLabel(date)} ${fmtHour(date)}`,
       rooms: chart.rooms.map((name) => [name, p.rooms[name]]),
     }
@@ -294,6 +304,13 @@ function HistoryCard({ apiBase }) {
         <span className="w-3 h-3 rounded-[3px]" style={{ background: COLORS.heatBar }} />
         Chauffage actif
       </span>
+      {chart && chart.vacation.length > 0 && (
+        <span className="flex items-center gap-1.5">
+          <span className="w-3.5 h-3.5 rounded-[3px] border border-violet-400"
+            style={{ backgroundImage: `repeating-linear-gradient(135deg, ${COLORS.vacation}40 0 3px, ${COLORS.vacation}10 3px 6px)` }} />
+          Mode vacances
+        </span>
+      )}
     </div>
   )
 
@@ -312,6 +329,9 @@ function HistoryCard({ apiBase }) {
       <Row label="Consigne" value={reading.p.setpoint == null ? '—' : `${fmtTemp(reading.p.setpoint)} °C`} />
       <Row label="Chauffage" value={reading.heatingOn ? 'ON' : 'OFF'} color={reading.heatingOn ? '#c2410c' : undefined} />
       <Row label="Tempo" value={tempoStyle(reading.tempo).name} color={tempoStyle(reading.tempo).tone} />
+      {reading.vacationOffset != null && (
+        <Row label="Vacances" value={`${fmtDegrees(reading.vacationOffset)} °C`} color={COLORS.vacation} />
+      )}
       {reading.rooms.map(([name, v]) => (
         <Row key={name} label={name} value={`${fmtTemp(v)} °C`} swatch={roomColor(name)} />
       ))}
@@ -328,6 +348,7 @@ function HistoryCard({ apiBase }) {
           {' · '}
           {reading.heatingOn ? <b className="text-orange-700">chauffe</b> : 'arrêt'}
           {' · '}Tempo {tempoStyle(reading.tempo).name.toLowerCase()}
+          {reading.vacationOffset != null && <> · <b className="text-violet-700">vacances {fmtDegrees(reading.vacationOffset)}</b></>}
           {reading.rooms.map(([name, v]) => (
             <span key={name}> · {name.replace(/^Chambre /, '')} {fmtTemp(v)}</span>
           ))}
@@ -383,6 +404,19 @@ function HistoryCard({ apiBase }) {
                 onPointerDown={onPointer}
                 onPointerLeave={onLeave}
               >
+                <defs>
+                  <pattern id="vacation-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="8" height="8" fill={COLORS.vacation} fillOpacity="0.04" />
+                    <rect width="3" height="8" fill={COLORS.vacation} fillOpacity="0.14" />
+                  </pattern>
+                </defs>
+                {chart.vacation.map((v) => (
+                  <g key={`vac-${v.from}`}>
+                    <rect x={chart.x(v.from)} y={chart.plotT} width={Math.max(1, chart.x(v.to) - chart.x(v.from))} height={chart.plotB - chart.plotT}
+                      fill="url(#vacation-hatch)" />
+                    <rect x={chart.x(v.from)} y={chart.plotT} width={Math.max(1, chart.x(v.to) - chart.x(v.from))} height="3" fill={COLORS.vacation} />
+                  </g>
+                ))}
                 {chart.heating.map(([s, e], i) => (
                   <g key={i}>
                     <rect x={chart.x(s)} y={chart.plotT} width={Math.max(1, chart.x(e) - chart.x(s))} height={chart.plotB - chart.plotT}

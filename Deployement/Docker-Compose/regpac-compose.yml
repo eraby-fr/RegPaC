@@ -1,6 +1,6 @@
 services:
   regpac:
-    image: ghcr.io/eraby-fr/regpac:1.1.0
+    image: ghcr.io/eraby-fr/regpac:1.2.0
     container_name: regpac_container
     environment:
       - TZ=Europe/Paris
@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
     network_mode: "host"
   regpac-webdashboard:
-    image: ghcr.io/eraby-fr/regpac-webdashboard:1.1.0
+    image: ghcr.io/eraby-fr/regpac-webdashboard:1.2.0
     container_name: regpac_webdashboard_container
     environment:
       - TZ=Europe/Paris

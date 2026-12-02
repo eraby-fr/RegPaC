@@ -6,10 +6,11 @@ import time
 from datetime import datetime
 
 from temperature import collect_temperatures
-from localsql import log_heatvalue_if_change, log_setpoint, log_dbg_setpoint, log_tempo_if_change
+from localsql import log_heatvalue_if_change, log_setpoint, log_dbg_setpoint, log_tempo_if_change, log_vacation_if_change
 from heat import send_heat, get_heat_status
-from tempo_provider import TempoProvider, DayPrice
+from tempo_provider import TempoProvider, DayPrice, PARIS
 from history import HistoryService, HistoryError
+from vacation import Vacation, DEFAULT_OFFSET, OFFSET_MIN, OFFSET_MAX, OFFSET_STEP
 import logging
 import sys
 
@@ -25,6 +26,11 @@ set_full_cost_temp: float = 0.0
 temperatures_sources = []
 tempo_provider: TempoProvider = None
 history_service: HistoryService = None
+vacation: Vacation = Vacation()
+# Setpoint applied by the last regulation cycle, Tempo and vacation included.
+last_applied_setpoint: float = None
+
+CONFIG_PATH = '/container/config/config.json'
 
 
 def heat(on: bool):
@@ -32,10 +38,31 @@ def heat(on: bool):
     send_heat(config=config, enable=on)
 
 
+def save_config():
+    with open(CONFIG_PATH, 'w') as f:
+        json.dump(config, f, indent=4)
+
+
+def save_vacation():
+    config['vacation'] = vacation.to_config()
+    save_config()
+
+
+def end_vacation_if_expired():
+    """Back to the normal setpoints once the return date is reached."""
+    if vacation.is_expired(get_now()):
+        LOGGER.info(f'Vacation mode ended : return date {vacation.end.isoformat()} reached')
+        vacation.deactivate()
+        save_vacation()
+    log_vacation_if_change(vacation.active, vacation.applied_offset)
+
+
 def periodic_tasks():
-    global temperatures_sources
+    global temperatures_sources, last_applied_setpoint
+    end_vacation_if_expired()
     temperatures_sources = collect_temperatures(config)
     setpoint_temperature = weights_the_temp_setting()
+    last_applied_setpoint = setpoint_temperature
     log_dbg_setpoint(setpoint_temperature)
     log_current_tempo_color()
     regulate_heating(setpoint_temperature, temperatures_sources)
@@ -44,12 +71,18 @@ def periodic_tasks():
 def log_current_tempo_color():
     """Record the colour being billed, for the history chart.
 
-    UNKNOWN is not logged : before 06:00 the provider does not know the
-    current day, and logging it would cut the previous day's segment short.
+    UNKNOWN is logged as such, even though blue-day rules then apply, so that
+    an outage shows in the logs ; the history chart ignores it.
     """
-    current = tempo_provider.get_price_for_current_tempo_day(get_now())
-    if current != DayPrice.UNKNOWN:
-        log_tempo_if_change(current.name)
+    log_tempo_if_change(tempo_provider.get_price_for_current_tempo_day(get_now()).name)
+
+
+def tempo_rules_price(price: DayPrice) -> DayPrice:
+    """Colour whose rules apply : a Tempo day of unknown colour is heated as a blue one."""
+    if price == DayPrice.UNKNOWN:
+        LOGGER.info('Tempo colour unknown : applying blue-day rules')
+        return DayPrice.LOW
+    return price
 
 
 def is_in_off_peak(current_time_str: str) -> bool:
@@ -67,7 +100,8 @@ def is_in_off_peak(current_time_str: str) -> bool:
 
 
 def get_now() -> datetime:
-    return datetime.now()
+    # Off-peak windows and Tempo days are French local time.
+    return datetime.now(PARIS)
 
 
 def get_current_hour_min() -> str:
@@ -81,10 +115,11 @@ def weights_the_temp_setting() -> float:
     current_time_str: str = get_current_hour_min()
 
     # Rule 1 : comfort or Eco T° due to electricity price + Rule 2 : Take care of Tempo pricing
-    # Both rules reason on Tempo days (06:00 -> 06:00), not on calendar days.
+    # Both rules reason on Tempo days (06:00 -> 06:00), not on calendar days,
+    # and apply blue-day rules to a day whose colour is unknown.
     if is_in_off_peak(current_time_str):
         setpoint_temperature = set_off_peak_temp
-        if tempo_provider.get_price_for_upcoming_tempo_day(now) == DayPrice.HIGH:
+        if tempo_rules_price(tempo_provider.get_price_for_upcoming_tempo_day(now)) == DayPrice.HIGH:
             increase_temp = config['tempo']['temperature_increase_prior_to_high_cost']
             setpoint_temperature += increase_temp
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (off_peak + {increase_temp}° due to upcoming Tempo Red day)')
@@ -92,12 +127,18 @@ def weights_the_temp_setting() -> float:
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (off_peak)')
     else:
         setpoint_temperature = set_full_cost_temp
-        if tempo_provider.get_price_for_current_tempo_day(now) == DayPrice.HIGH:
+        if tempo_rules_price(tempo_provider.get_price_for_current_tempo_day(now)) == DayPrice.HIGH:
             decrease_temp = config['tempo']['temperature_reduction_high_cost']
             setpoint_temperature += decrease_temp
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (full_cost + {decrease_temp}° due to ongoing Tempo Red day)')
         else:
             LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (full_cost)')
+
+    # Rule 3 : vacation mode lowers whatever the previous rules gave, down to a floor.
+    if vacation.active:
+        setpoint_temperature = vacation.apply(setpoint_temperature)
+        LOGGER.info(f'Weight_Setpoint : {setpoint_temperature} (vacation {vacation.offset}°, '
+                    f'floor {vacation.min_setpoint}°, until {vacation.end.isoformat()})')
 
     return setpoint_temperature
 
@@ -145,8 +186,7 @@ def set_setpoint_temperature() -> str:
         # Update config file
         config['set_temperature']['off_peak_cost'] = set_off_peak_temp
         config['set_temperature']['full_cost'] = set_full_cost_temp
-        with open('/container/config/config.json', 'w') as f:
-            json.dump(config, f, indent=4)
+        save_config()
         log_setpoint(comfort_temp=set_off_peak_temp, eco_temp=set_full_cost_temp)
         periodic_tasks()
         return jsonify({"message": "setpoint temperature updated"}), 200
@@ -154,6 +194,62 @@ def set_setpoint_temperature() -> str:
         return jsonify({"error": "Invalid setpoint temperature value"}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+def vacation_status() -> dict:
+    return {
+        "active": vacation.active,
+        "offset": vacation.offset,
+        "end": vacation.end.isoformat() if vacation.active and vacation.end else None,
+        "started_at": vacation.started_at.isoformat() if vacation.active and vacation.started_at else None,
+        "min_setpoint": vacation.min_setpoint,
+        "default_offset": DEFAULT_OFFSET,
+        "offset_range": {"min": OFFSET_MIN, "max": OFFSET_MAX, "step": OFFSET_STEP},
+        # The configured setpoints once lowered, Tempo rules aside.
+        "effective": {
+            "off_peak_temp": vacation.apply(set_off_peak_temp),
+            "full_cost_temp": vacation.apply(set_full_cost_temp),
+        },
+        "applied_setpoint": last_applied_setpoint,
+    }
+
+
+@app.route('/vacation', methods=['GET'])
+def get_vacation():
+    return jsonify(vacation_status())
+
+
+@app.route('/vacation', methods=['POST'])
+def set_vacation():
+    """Start or update the vacation mode : {"offset": -4.0, "end": "<ISO 8601>"}."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "JSON body with offset and end expected"}), 400
+    try:
+        vacation.activate(payload.get('offset', DEFAULT_OFFSET), payload.get('end'), get_now())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    LOGGER.info(f'Vacation mode set : {vacation.offset}° until {vacation.end.isoformat()}')
+    try:
+        save_vacation()
+        periodic_tasks()
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    return jsonify(vacation_status()), 200
+
+
+@app.route('/vacation', methods=['DELETE'])
+def delete_vacation():
+    """Stop the vacation mode now."""
+    if vacation.active:
+        LOGGER.info('Vacation mode stopped from the dashboard')
+    vacation.deactivate()
+    try:
+        save_vacation()
+        periodic_tasks()
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    return jsonify(vacation_status()), 200
 
 
 @app.route('/temperatures', methods=['GET'])
@@ -205,7 +301,7 @@ def get_tempo():
 @app.route('/history', methods=['GET'])
 def get_history():
     """Average and per-room temperatures, applied setpoint, heating periods and
-    Tempo colours over ?range=6h|24h|7d|30d (24h by default)."""
+    Tempo colours over ?range=6h|24h|48h|7d|30d (24h by default)."""
     if history_service is None:
         return jsonify({"error": "History not configured : add an influxdb section to config.json"}), 503
     try:
@@ -219,7 +315,7 @@ def get_history():
 
 def load_config() -> dict:
     try:
-        with open('/container/config/config.json', 'r') as f:
+        with open(CONFIG_PATH, 'r') as f:
             return json.load(f)
     except Exception as e:
         LOGGER.critical(f'Fail to load program config due to : {e}')
@@ -227,12 +323,19 @@ def load_config() -> dict:
 
 
 def init_app():
-    global config, set_off_peak_temp, set_full_cost_temp, tempo_provider, history_service
+    global config, set_off_peak_temp, set_full_cost_temp, tempo_provider, history_service, vacation, last_applied_setpoint
     config = load_config()
     set_off_peak_temp = config['set_temperature']['off_peak_cost']
     set_full_cost_temp = config['set_temperature']['full_cost']
     log_setpoint(comfort_temp=set_off_peak_temp, eco_temp=set_full_cost_temp)
-    # Trust a Tempo colour for three refresh periods, then report it as stale.
+    last_applied_setpoint = None
+    vacation = Vacation.from_config(config.get('vacation'))
+    if vacation.active:
+        LOGGER.info(f'Vacation mode restored : {vacation.offset}° until {vacation.end.isoformat()}')
+    # A return date reached while the backend was down : back to normal now.
+    end_vacation_if_expired()
+    # Flag the API as stale after three missed refresh periods (information
+    # only : a fetched colour stays valid until the end of its Tempo day).
     tempo_provider = TempoProvider(stale_after_s=3 * config['app']['pooling_provider_frequency'])
     if 'influxdb' in config:
         history_service = HistoryService(config['influxdb'])
@@ -272,7 +375,7 @@ if __name__ == '__main__':
     run_safely(tempo_provider.update, 'Tempo provider update')
     run_safely(periodic_tasks, 'Periodic task')
     start_periodic_thread(tempo_provider.update,
-                          lambda: config['app']['pooling_provider_frequency'],
+                          lambda: tempo_provider.next_update_delay(config['app']['pooling_provider_frequency']),
                           'tempo-provider')
     start_periodic_thread(periodic_tasks,
                           lambda: config['app']['pooling_frequency'],

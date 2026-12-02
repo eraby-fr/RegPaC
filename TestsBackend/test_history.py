@@ -179,6 +179,26 @@ class TestHistoryService(unittest.TestCase):
         service.get("24h")
         self.assertEqual(influx.calls, 1)
 
+    def test_two_days_range(self):
+        bucket = self.NOW - 600
+        service, _ = self.make_service([
+            ('mean("temperature") FROM "Salon" WHERE time >= ' + str(self.NOW - 2 * 86400), series((bucket, 21.0))),
+        ])
+        result = service.get("48h")
+        self.assertEqual(result["range"], "48h")
+        self.assertEqual(result["step_s"], 600)
+        self.assertEqual(len(result["points"]), 288)
+        self.assertEqual(result["points"][-1]["avg"], 21.0)
+        self.assertEqual(result["start"], datetime.fromtimestamp(self.NOW - 2 * 86400, PARIS).isoformat())
+        # 2026-11-28 16:00 -> 2026-11-30 16:00 spans three Tempo days.
+        self.assertEqual(len(result["tempo"]), 3)
+
+    def test_ranges_are_cached_separately(self):
+        service, influx = self.make_service([])
+        service.get("24h")
+        service.get("48h")
+        self.assertEqual(influx.calls, 2)
+
     def test_invalid_range(self):
         service, _ = self.make_service([])
         with self.assertRaises(ValueError):

@@ -40,6 +40,13 @@
         "temperature_reduction_high_cost": -2.0,
         "temperature_increase_prior_to_high_cost": 2.0
     },
+    "vacation": {
+        "active": false,
+        "offset": -4.0,
+        "end": null,
+        "started_at": null,
+        "min_setpoint": 12.0
+    },
     "influxdb": {
         "url": "http://myinfluxdb:8086",
         "database": "telegraph",

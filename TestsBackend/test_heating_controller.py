@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import unittest
 import json
 import sys
@@ -22,22 +22,25 @@ import tempo_provider as backend_tempo_provider
 
 DayPrice = backend_tempo_provider.DayPrice
 DayStatus = backend_tempo_provider.DayStatus
+PARIS = backend_tempo_provider.PARIS
 
 
-def force_tempo_prices(today_price: DayPrice, tomorrow_price: DayPrice):
+def force_tempo_prices(today_price: DayPrice, tomorrow_price: DayPrice, now: datetime = None,
+                       yesterday_price: DayPrice = DayPrice.UNKNOWN):
     """Pin the colours held by the provider main.py actually uses.
 
     Patching Backend.tempo_provider.TempoProvider has no effect here : main.py
     does `from tempo_provider import TempoProvider`, so the name is already
     bound. Seeding the real provider also keeps the Tempo-day (06:00 -> 06:00)
     logic under test instead of mocking it away.
+    today/tomorrow/yesterday are the Tempo days starting at 06:00 on the
+    calendar dates around now ; UNKNOWN means never fetched.
     """
+    today = (now or datetime.now(PARIS)).date()
+    prices = {today - timedelta(days=1): yesterday_price, today: today_price, today + timedelta(days=1): tomorrow_price}
     provider = main.tempo_provider
-    provider._today_price = today_price
-    provider._tomorrow_price = tomorrow_price
-    provider._today_status = DayStatus.OK
-    provider._tomorrow_status = DayStatus.OK
-    provider._last_success = datetime.now()
+    provider._colors = {day: price for day, price in prices.items() if price != DayPrice.UNKNOWN}
+    provider._last_success = datetime.now(PARIS)
 
 
 class HeatingControllerTestCase(unittest.TestCase):
@@ -125,10 +128,11 @@ class TempoDayRulesTestCase(unittest.TestCase):
     @patch('Backend.main.heat')
     @patch('Backend.main.log_setpoint')
     @patch('Backend.main.log_dbg_setpoint')
-    def compute_setpoint(self, mock_dbg, mock_set, mock_heat, mock_json_dump, mock_collect, mock_open, config_factory, now, today_price, tomorrow_price):
+    def compute_setpoint(self, mock_dbg, mock_set, mock_heat, mock_json_dump, mock_collect, mock_open, config_factory, now, today_price, tomorrow_price,
+                         yesterday_price=DayPrice.UNKNOWN):
         with patch('Backend.main.load_config', side_effect=config_factory):
             init_app()
-        force_tempo_prices(today_price, tomorrow_price)
+        force_tempo_prices(today_price, tomorrow_price, now, yesterday_price)
         with patch('Backend.main.get_now', return_value=now):
             response = self.app.post('/setpoint',
                                      data=json.dumps({'off_peak_cost': 19.5, 'full_cost': 19.0}),
@@ -178,6 +182,54 @@ class TempoDayRulesTestCase(unittest.TestCase):
                                          today_price=DayPrice.HIGH,
                                          tomorrow_price=DayPrice.LOW)
         self.assertEqual(setpoint, 19.0)  # untouched full-cost setpoint
+
+    def test_reduction_until_6am_the_morning_after_a_red_day(self):
+        """The red day fetched yesterday is still being billed until 06:00."""
+        setpoint = self.compute_setpoint(config_factory=night_full_cost_config,
+                                         now=datetime(2026, 1, 6, 3, 0),
+                                         today_price=DayPrice.LOW,
+                                         tomorrow_price=DayPrice.UNKNOWN,
+                                         yesterday_price=DayPrice.HIGH)
+        self.assertEqual(setpoint, 17.0)
+
+    # An UNKNOWN Tempo day is heated with the blue-day rules, but stays UNKNOWN.
+
+    def assert_same_as_blue(self, config_factory, now, **unknown_prices):
+        blue_prices = {k: DayPrice.LOW for k in unknown_prices}
+        unknown = self.compute_setpoint(config_factory=config_factory, now=now, **unknown_prices)
+        blue = self.compute_setpoint(config_factory=config_factory, now=now, **blue_prices)
+        self.assertEqual(unknown, blue)
+        return unknown
+
+    def test_rules_price_maps_unknown_to_blue(self):
+        self.assertEqual(main.tempo_rules_price(DayPrice.UNKNOWN), DayPrice.LOW)
+        for price in (DayPrice.LOW, DayPrice.NORMAL, DayPrice.HIGH):
+            self.assertEqual(main.tempo_rules_price(price), price)
+
+    def test_unknown_upcoming_day_gets_blue_off_peak_rules(self):
+        setpoint = self.assert_same_as_blue(prod_like_config, datetime(2026, 1, 6, 23, 0),
+                                            today_price=DayPrice.UNKNOWN, tomorrow_price=DayPrice.UNKNOWN)
+        self.assertEqual(setpoint, 19.5)  # plain off-peak, no pre-heating
+
+    def test_unknown_current_day_gets_blue_full_cost_rules(self):
+        setpoint = self.assert_same_as_blue(prod_like_config, datetime(2026, 1, 6, 14, 0),
+                                            today_price=DayPrice.UNKNOWN, tomorrow_price=DayPrice.UNKNOWN)
+        self.assertEqual(setpoint, 19.0)  # plain full cost, no reduction
+
+    @patch('Backend.main.log_tempo_if_change')
+    def test_unknown_stays_unknown_in_logs_and_api(self, mock_log_tempo):
+        now = datetime(2026, 1, 6, 14, 0, tzinfo=PARIS)
+        with patch('Backend.main.load_config', side_effect=prod_like_config):
+            init_app()
+        main.tempo_provider._clock = lambda: now
+        with patch('Backend.main.get_now', return_value=now):
+            main.log_current_tempo_color()
+        mock_log_tempo.assert_called_once_with("UNKNOWN")
+
+        body = self.app.get('/tempo').get_json()
+        self.assertEqual(body["current_tempo_day"], "UNKNOWN")
+        self.assertEqual(body["today"], "UNKNOWN")
+        self.assertEqual(body["today_status"], "NEVER_FETCHED")
 
 
 if __name__ == '__main__':

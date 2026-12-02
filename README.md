@@ -14,7 +14,7 @@ wget -O install.sh https://raw.githubusercontent.com/eraby-fr/RegPaC/refs/heads/
 It will wget the release tarball, extract the docker compose file and initial configuration, pull images and run it.
 
 ## History chart (InfluxDB)
-The dashboard's history card is served by `GET /history?range=6h|24h|7d|30d`, which reads InfluxDB.
+The dashboard's history card is served by `GET /history?range=6h|24h|48h|7d|30d`, which reads InfluxDB.
 `config.json` needs an `influxdb` section; `rooms` maps each sensor name (as in `sensors[].name`) to its InfluxDB measurement:
 
 ```json

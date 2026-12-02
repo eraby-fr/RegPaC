@@ -205,7 +205,7 @@ def get_tempo():
 @app.route('/history', methods=['GET'])
 def get_history():
     """Average and per-room temperatures, applied setpoint, heating periods and
-    Tempo colours over ?range=6h|24h|7d|30d (24h by default)."""
+    Tempo colours over ?range=6h|24h|48h|7d|30d (24h by default)."""
     if history_service is None:
         return jsonify({"error": "History not configured : add an influxdb section to config.json"}), 503
     try:

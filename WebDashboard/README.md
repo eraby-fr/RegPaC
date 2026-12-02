@@ -87,7 +87,7 @@ WebDashboard/
 - `GET /setpoint` - Récupère les consignes de température
 - `POST /setpoint` - Met à jour les consignes de température
 - `GET /tempo` - Couleurs Tempo du jour et du lendemain, avec leur statut
-- `GET /history?range=6h|24h|7d|30d` - Historique lu dans InfluxDB, rafraîchi toutes les 60 s ; répond 502 si InfluxDB est injoignable, 503 si la section `influxdb` manque dans `config.json`
+- `GET /history?range=6h|24h|48h|7d|30d` - Historique lu dans InfluxDB, rafraîchi toutes les 60 s ; répond 502 si InfluxDB est injoignable, 503 si la section `influxdb` manque dans `config.json`
 
 ## Personnalisation
 

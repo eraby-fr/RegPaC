@@ -5,12 +5,13 @@ import { tempoStyle } from './tempo'
 const RANGES = [
   { key: '6h', label: '6 h' },
   { key: '24h', label: '24 h' },
+  { key: '48h', label: '2 j' },
   { key: '7d', label: '7 j' },
   { key: '30d', label: '30 j' },
 ]
 
 // X graduations per range, in hours : [desktop, mobile].
-const TICK_HOURS = { '6h': [1, 2], '24h': [3, 6], '7d': [24, 48], '30d': [120, 240] }
+const TICK_HOURS = { '6h': [1, 2], '24h': [3, 6], '48h': [6, 12], '7d': [24, 48], '30d': [120, 240] }
 
 const REFRESH_MS = 60000
 
@@ -39,6 +40,7 @@ const COLORS = {
 
 const fmtTemp = (v) => (v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
 const fmtHour = (d) => d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+const fmtDay = (d) => d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })
 
 const dayLabel = (d) => {
   const today = new Date()
@@ -211,7 +213,8 @@ function HistoryCard({ apiBase }) {
     const yTicks = []
     for (let v = lo; v <= hi + 1e-9; v += step) yTicks.push(v)
     const xTicks = timeTicks(startMs, endMs, TICK_HOURS[data.range][narrow ? 1 : 0])
-    const dayTicks = data.range === '7d' || data.range === '30d'
+    // 'day' : every tick is a date ; 'mixed' (2 days) : midnight shows the date, the others the hour.
+    const tickMode = data.range === '7d' || data.range === '30d' ? 'day' : data.range === '48h' ? 'mixed' : 'hour'
 
     const heating = data.heating.map((h) => [Math.max(Date.parse(h.start), startMs), Math.min(Date.parse(h.end), endMs)])
     const tempo = data.tempo.map((s) => ({ ...s, from: Date.parse(s.start), to: Date.parse(s.end) }))
@@ -220,7 +223,7 @@ function HistoryCard({ apiBase }) {
 
     return {
       startMs, endMs, points, rooms, x, y, plotL, plotR, plotT, plotB,
-      yTicks, xTicks, dayTicks, heating, tempo, lastAvg, hasSetpoint,
+      yTicks, xTicks, tickMode, heating, tempo, lastAvg, hasSetpoint,
     }
   }, [data, width, overlays, narrow, H, pad.l, pad.r, pad.t, pad.b])
 
@@ -393,11 +396,16 @@ function HistoryCard({ apiBase }) {
                     <text x={chart.plotL - 8} y={chart.y(v) + 4} textAnchor="end" fontSize={narrow ? 11 : 12} fill={COLORS.axis}>{v}°</text>
                   </g>
                 ))}
-                {chart.xTicks.map((d) => (
-                  <text key={d.getTime()} x={chart.x(d.getTime())} y={H - 10} textAnchor="middle" fontSize={narrow ? 11 : 12} fill={COLORS.axis}>
-                    {chart.dayTicks ? d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }) : fmtHour(d)}
-                  </text>
-                ))}
+                {chart.xTicks.map((d) => {
+                  const midnight = d.getHours() === 0 && d.getMinutes() === 0
+                  const showDay = chart.tickMode === 'day' || (chart.tickMode === 'mixed' && midnight)
+                  return (
+                    <text key={d.getTime()} x={chart.x(d.getTime())} y={H - 10} textAnchor="middle"
+                      fontSize={narrow ? 11 : 12} fontWeight={chart.tickMode === 'mixed' && midnight ? 600 : undefined} fill={COLORS.axis}>
+                      {showDay ? fmtDay(d) : fmtHour(d)}
+                    </text>
+                  )
+                })}
                 <path
                   d={stepPath(chart.points.map((p) => [p.ms, p.setpoint]), chart.x, chart.y, chart.endMs)}
                   fill="none" stroke={COLORS.setpoint} strokeWidth="1.5" strokeDasharray="5 4"

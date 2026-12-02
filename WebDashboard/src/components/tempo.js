@@ -16,8 +16,6 @@ export const getTempoStatusLabel = (status) => {
       return 'Couleur pas encore publiée par EDF'
     case 'FETCH_ERROR':
       return 'API Tempo injoignable'
-    case 'STALE':
-      return 'Donnée périmée, rafraîchissement en échec'
     case 'NEVER_FETCHED':
       return 'Jamais récupérée depuis le démarrage'
     default:

@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react'
-import { Thermometer, Flame, Settings, RefreshCw, AlertCircle, Plus, Minus } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { Thermometer, Flame, Settings, RefreshCw, AlertCircle, Plus, Minus, Luggage } from 'lucide-react'
 import TempoStrip from './components/TempoStrip'
 import HistoryCard from './components/HistoryCard'
+import VacationBanner, { VacationButton } from './components/VacationBanner'
+import { fmtDegrees } from './components/vacation'
 
 function App() {
   const [temperatures, setTemperatures] = useState([])
@@ -21,6 +23,10 @@ function App() {
   })
   const [tempoError, setTempoError] = useState(null)
   const [successNotification, setSuccessNotification] = useState({ off_peak: false, full_cost: false })
+  const [vacation, setVacation] = useState(null)
+  // 'closed' | 'config' | 'status' : the banner above the Chauffage card.
+  const [vacationPanel, setVacationPanel] = useState('closed')
+  const vacationWasActive = useRef(false)
 
   const API_BASE = '/api'
 
@@ -68,6 +74,12 @@ function App() {
         setTempoError(`Erreur lors de la récupération des données Tempo (${tempoResponse.status}): ${errorText}`)
       }
 
+      // Vacation mode : not critical either, the button simply stays inactive.
+      const vacationResponse = await fetch(`${API_BASE}/vacation`)
+      if (vacationResponse.ok) {
+        setVacation(await vacationResponse.json())
+      }
+
       setLastUpdate(new Date())
       setLoading(false)
     } catch (err) {
@@ -113,6 +125,28 @@ function App() {
     updateSetpoint(type, newValue)
   }
 
+  // Shown by default while the mode is on ; closed when it ends (return date reached).
+  useEffect(() => {
+    const active = Boolean(vacation?.active)
+    if (active && !vacationWasActive.current) setVacationPanel('status')
+    if (!active && vacationWasActive.current) setVacationPanel((panel) => (panel === 'status' ? 'closed' : panel))
+    vacationWasActive.current = active
+  }, [vacation])
+
+  const toggleVacationPanel = () => {
+    if (vacationPanel !== 'closed') setVacationPanel('closed')
+    else setVacationPanel(vacation?.active ? 'status' : 'config')
+  }
+
+  const onVacationChanged = (status) => {
+    vacationWasActive.current = Boolean(status.active)
+    setVacation(status)
+    setVacationPanel(status.active ? 'status' : 'closed')
+    fetchData()
+  }
+
+  const vacationActive = Boolean(vacation?.active)
+
   useEffect(() => {
     fetchData()
     const interval = setInterval(fetchData, 10000) // Refresh every 10 seconds
@@ -151,18 +185,25 @@ function App() {
   return (
     <div className="min-h-screen p-4 md:p-8">
       <div className="max-w-7xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-4xl md:text-5xl font-bold text-gray-800 mb-2 flex items-center gap-3">
-            <Thermometer className="w-10 h-10 md:w-12 md:h-12 text-primary-500" />
-            RegPac WebUI
-          </h1>
-          <p className="text-gray-600 text-sm md:text-base">
-            Contrôle et surveillance de votre système de chauffage
-          </p>
-          {lastUpdate && (
-            <p className="text-gray-400 text-xs mt-1">
-              Dernière mise à jour : {lastUpdate.toLocaleTimeString('fr-FR')}
+        <div className="mb-6 md:mb-8 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-4xl md:text-5xl font-bold text-gray-800 mb-2 flex items-center gap-3">
+              <Thermometer className="w-10 h-10 md:w-12 md:h-12 text-primary-500" />
+              RegPac WebUI
+            </h1>
+            <p className="text-gray-600 text-sm md:text-base">
+              Contrôle et surveillance de votre système de chauffage
             </p>
+            {lastUpdate && (
+              <p className="text-gray-400 text-xs mt-1">
+                Dernière mise à jour : {lastUpdate.toLocaleTimeString('fr-FR')}
+              </p>
+            )}
+          </div>
+          {vacation && (
+            <div className="pt-1 md:pt-3">
+              <VacationButton vacation={vacation} open={vacationPanel !== 'closed'} onClick={toggleVacationPanel} />
+            </div>
           )}
         </div>
 
@@ -187,6 +228,18 @@ function App() {
           </div>
         )}
 
+        <VacationBanner
+          mode={vacationPanel}
+          vacation={vacation}
+          setpoints={setpoints}
+          apiBase={API_BASE}
+          onCancel={() => setVacationPanel(vacationActive ? 'status' : 'closed')}
+          onClose={() => setVacationPanel('closed')}
+          onEdit={() => setVacationPanel('config')}
+          onSaved={onVacationChanged}
+          onDeactivated={onVacationChanged}
+        />
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className={`lg:col-span-1 rounded-2xl shadow-xl p-6 transition-all duration-300 ${
             heaterStatus 
@@ -197,7 +250,7 @@ function App() {
               <h2 className="text-xl font-bold">Chauffage</h2>
               <Flame className={`w-8 h-8 ${heaterStatus ? 'animate-pulse' : 'opacity-30'}`} />
             </div>
-            <div className="text-center py-8">
+            <div className={`text-center ${vacationActive ? 'pt-6 pb-3' : 'py-8'}`}>
               <div className="text-6xl font-bold mb-2">
                 {heaterStatus ? 'ON' : 'OFF'}
               </div>
@@ -205,6 +258,16 @@ function App() {
                 {heaterStatus ? 'Chauffage actif' : 'Chauffage éteint'}
               </div>
             </div>
+            {vacationActive && vacation.applied_setpoint != null && (
+              <div className="flex justify-center">
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold ${
+                  heaterStatus ? 'bg-white/20 text-white' : 'bg-violet-100 text-violet-800'
+                }`}>
+                  <Luggage className="w-4 h-4" aria-hidden="true" />
+                  Consigne vacances : {fmtDegrees(vacation.applied_setpoint)} °C
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-2 bg-white rounded-2xl shadow-xl p-[18px] md:p-6">
@@ -251,7 +314,7 @@ function App() {
 
         <TempoStrip tempo={tempo} tempoError={tempoError} formatTimestamp={formatTimestamp} />
 
-        <HistoryCard apiBase={API_BASE} />
+        <HistoryCard apiBase={API_BASE} vacationActive={vacationActive} />
 
         <div className="mt-6 bg-white rounded-2xl shadow-xl p-6">
           <div className="mb-6">
@@ -270,6 +333,7 @@ function App() {
               <div className="flex items-center gap-2 mb-4">
                 <div className={`w-3 h-3 rounded-full ${successNotification.off_peak ? 'bg-green-500' : 'bg-orange-500'}`}></div>
                 <h3 className="font-bold text-lg text-gray-800">Heures Creuses</h3>
+                {vacationActive && <VacationPill />}
               </div>
               <div className="flex items-center justify-center gap-4">
                 <button
@@ -280,12 +344,16 @@ function App() {
                   <Minus className="w-6 h-6 text-orange-700" />
                 </button>
                 <div className="text-center">
-                  <div className={`text-5xl font-bold ${successNotification.off_peak ? 'text-green-600' : 'text-orange-600'}`}>
+                  <div className={`text-5xl font-bold ${successNotification.off_peak ? 'text-green-600' : 'text-orange-600'} ${vacationActive ? 'opacity-50' : ''}`}>
                     {setpoints.off_peak_temp}°C
                   </div>
-                  <div className="text-sm text-gray-500 mt-2">
-                    Température confort (tarif réduit)
-                  </div>
+                  {vacationActive ? (
+                    <AppliedLine value={vacation.effective?.off_peak_temp} offset={vacation.offset} />
+                  ) : (
+                    <div className="text-sm text-gray-500 mt-2">
+                      Température confort (tarif réduit)
+                    </div>
+                  )}
                 </div>
                 <button
                   onClick={() => adjustSetpoint('off_peak', 0.5)}
@@ -305,6 +373,7 @@ function App() {
               <div className="flex items-center gap-2 mb-4">
                 <div className={`w-3 h-3 rounded-full ${successNotification.full_cost ? 'bg-green-500' : 'bg-green-500'}`}></div>
                 <h3 className="font-bold text-lg text-gray-800">Heures Pleines</h3>
+                {vacationActive && <VacationPill />}
               </div>
               <div className="flex items-center justify-center gap-4">
                 <button
@@ -315,12 +384,16 @@ function App() {
                   <Minus className="w-6 h-6 text-primary-700" />
                 </button>
                 <div className="text-center">
-                  <div className={`text-5xl font-bold ${successNotification.full_cost ? 'text-green-600' : 'text-primary-600'}`}>
+                  <div className={`text-5xl font-bold ${successNotification.full_cost ? 'text-green-600' : 'text-primary-600'} ${vacationActive ? 'opacity-50' : ''}`}>
                     {setpoints.full_cost_temp}°C
                   </div>
-                  <div className="text-sm text-gray-500 mt-2">
-                    Température éco (tarif plein)
-                  </div>
+                  {vacationActive ? (
+                    <AppliedLine value={vacation.effective?.full_cost_temp} offset={vacation.offset} />
+                  ) : (
+                    <div className="text-sm text-gray-500 mt-2">
+                      Température éco (tarif plein)
+                    </div>
+                  )}
                 </div>
                 <button
                   onClick={() => adjustSetpoint('full_cost', 0.5)}
@@ -338,6 +411,23 @@ function App() {
           <p>RegPaC - Système de régulation de chauffage intelligent</p>
         </div>
       </div>
+    </div>
+  )
+}
+
+function VacationPill() {
+  return (
+    <span className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-xs font-semibold">
+      <Luggage className="w-3.5 h-3.5" aria-hidden="true" />
+      vacances
+    </span>
+  )
+}
+
+function AppliedLine({ value, offset }) {
+  return (
+    <div className="text-sm mt-2 font-semibold text-violet-700">
+      appliquée : {fmtDegrees(value)} °C ({fmtDegrees(offset).replace(/,0$/, '')})
     </div>
   )
 }
